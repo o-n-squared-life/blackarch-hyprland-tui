@@ -97,19 +97,19 @@ pub fn parse_search_results(output: &str) -> Vec<PackageSearchResult> {
             continue;
         }
 
-        if let Some(result) = current.take() {
-            if is_blackarch_search_result(&result) {
-                results.push(result);
-            }
+        if let Some(result) = current.take()
+            && is_blackarch_search_result(&result)
+        {
+            results.push(result);
         }
 
         current = parse_search_header(line);
     }
 
-    if let Some(result) = current {
-        if is_blackarch_search_result(&result) {
-            results.push(result);
-        }
+    if let Some(result) = current
+        && is_blackarch_search_result(&result)
+    {
+        results.push(result);
     }
 
     results

@@ -14,10 +14,8 @@ use crate::{
 
 #[allow(dead_code)]
 pub fn load_tools(prefer_cache: bool) -> Result<Vec<BlackArchTool>> {
-    if prefer_cache {
-        if let Some(tools) = store::load_tools_cache()? {
-            return Ok(tools);
-        }
+    if prefer_cache && let Some(tools) = store::load_tools_cache()? {
+        return Ok(tools);
     }
 
     refresh_tools_cache()
@@ -38,10 +36,8 @@ pub fn refresh_tools_cache() -> Result<Vec<BlackArchTool>> {
 }
 
 pub fn load_categories(prefer_cache: bool) -> Result<Vec<String>> {
-    if prefer_cache {
-        if let Some(categories) = store::load_categories_cache()? {
-            return Ok(categories);
-        }
+    if prefer_cache && let Some(categories) = store::load_categories_cache()? {
+        return Ok(categories);
     }
 
     refresh_categories_cache()
@@ -159,12 +155,8 @@ fn build_available_tools_with_status(
         let tool_tx = tool_tx.clone();
 
         handles.push(thread::spawn(move || {
-            loop {
-                let Some(package_name) = queue.lock().ok().and_then(|mut queue| queue.pop_front())
-                else {
-                    break;
-                };
-
+            while let Some(package_name) = queue.lock().ok().and_then(|mut queue| queue.pop_front())
+            {
                 let categories = categories_by_tool
                     .get(&package_name)
                     .cloned()

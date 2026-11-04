@@ -1,13 +1,13 @@
 use std::{sync::mpsc, thread};
 
 use crate::{
-    actions::{package_installer, package_remover, terminal_runner},
+    actions::{package_installer, package_remover, pacman_terminal_runner, terminal_runner},
     cache::store as cache_store,
     config,
-    models::{BlackArchTool, ToolStatus},
+    models::{BlackArchTool, PacmanWriteMethod, ToolStatus},
     services::tool_service,
     user_state::store as user_store,
-    worker::message::{WorkerCommand, WorkerEvent},
+    worker::message::{PackageOperation, WorkerCommand, WorkerEvent},
 };
 
 pub fn start_worker(
@@ -17,7 +17,7 @@ pub fn start_worker(
     thread::spawn(move || {
         while let Ok(command) = command_rx.recv() {
             let event = match command {
-                WorkerCommand::LoadInitialData => load_initial_data(),
+                WorkerCommand::LoadInitialData => load_initial_data(&event_tx),
                 WorkerCommand::SyncBasicCache => sync_basic_cache(),
                 WorkerCommand::LoadToolDetail {
                     package_name,
@@ -73,6 +73,10 @@ pub fn start_worker(
                     }
                     install_packages(package_names, request_id)
                 }
+                WorkerCommand::InstallPackagesInteractive {
+                    package_names,
+                    request_id,
+                } => open_install_terminal(package_names, request_id),
                 WorkerCommand::RemovePackage {
                     package_name,
                     request_id,
@@ -88,6 +92,10 @@ pub fn start_worker(
                     }
                     remove_package(package_name, request_id)
                 }
+                WorkerCommand::RemovePackageInteractive {
+                    package_name,
+                    request_id,
+                } => open_remove_terminal(package_name, request_id),
             };
 
             if event_tx.send(event).is_err() {
@@ -97,28 +105,43 @@ pub fn start_worker(
     })
 }
 
-fn load_initial_data() -> WorkerEvent {
+fn load_initial_data(event_tx: &mpsc::Sender<WorkerEvent>) -> WorkerEvent {
+    send_startup_progress(event_tx, "Checking configuration...", Some(20));
     let config = match config::settings::load_config() {
         Ok(config) => config,
         Err(error) => {
-            return WorkerEvent::TaskFailed {
-                label: "initial data".to_string(),
+            return WorkerEvent::InitialDataFailed {
                 error: error.to_string(),
             };
         }
     };
 
+    send_startup_progress(event_tx, "Loading cache...", Some(40));
+    send_startup_progress(event_tx, "Checking pacman...", Some(60));
+    send_startup_progress(event_tx, "Loading BlackArch tools...", Some(80));
+
     match tool_service::load_tools(config.pacman.prefer_cache) {
         Ok(tools) => {
             let categories = tool_service::load_categories(config.pacman.prefer_cache)
                 .unwrap_or_else(|_| categories_from_tools(&tools));
+            send_startup_progress(event_tx, "Ready", Some(100));
             WorkerEvent::InitialDataLoaded { tools, categories }
         }
-        Err(error) => WorkerEvent::TaskFailed {
-            label: "initial data".to_string(),
+        Err(error) => WorkerEvent::InitialDataFailed {
             error: error.to_string(),
         },
     }
+}
+
+fn send_startup_progress(
+    event_tx: &mpsc::Sender<WorkerEvent>,
+    status: impl Into<String>,
+    progress: Option<u16>,
+) {
+    let _ = event_tx.send(WorkerEvent::StartupProgress {
+        status: status.into(),
+        progress,
+    });
 }
 
 fn sync_basic_cache() -> WorkerEvent {
@@ -245,6 +268,47 @@ fn install_packages(package_names: Vec<String>, request_id: u64) -> WorkerEvent 
     }
 }
 
+fn open_install_terminal(package_names: Vec<String>, request_id: u64) -> WorkerEvent {
+    let config = match config::settings::load_config() {
+        Ok(config) => config,
+        Err(error) => {
+            return WorkerEvent::PackageOperationTerminalFailed {
+                operation: PackageOperation::Install,
+                package_names,
+                request_id,
+                error: error.to_string(),
+            };
+        }
+    };
+
+    if config.pacman.write_method == PacmanWriteMethod::Pkexec {
+        return WorkerEvent::PackageOperationTerminalFailed {
+            operation: PackageOperation::Install,
+            package_names,
+            request_id,
+            error: "pkexec write method is not implemented in this mode yet.".to_string(),
+        };
+    }
+
+    match pacman_terminal_runner::run_install_in_terminal(
+        &config.terminal.program,
+        &config.terminal.pacman_runner_class,
+        &package_names,
+    ) {
+        Ok(_child) => WorkerEvent::PackageOperationTerminalOpened {
+            operation: PackageOperation::Install,
+            package_names,
+            request_id,
+        },
+        Err(error) => WorkerEvent::PackageOperationTerminalFailed {
+            operation: PackageOperation::Install,
+            package_names,
+            request_id,
+            error: error.to_string(),
+        },
+    }
+}
+
 fn remove_package(package_name: String, request_id: u64) -> WorkerEvent {
     match package_remover::remove_package(&package_name) {
         Ok(result) if result.success => {
@@ -262,6 +326,48 @@ fn remove_package(package_name: String, request_id: u64) -> WorkerEvent {
         },
         Err(error) => WorkerEvent::PackageRemoveFailed {
             package_name,
+            request_id,
+            error: error.to_string(),
+        },
+    }
+}
+
+fn open_remove_terminal(package_name: String, request_id: u64) -> WorkerEvent {
+    let package_names = vec![package_name.clone()];
+    let config = match config::settings::load_config() {
+        Ok(config) => config,
+        Err(error) => {
+            return WorkerEvent::PackageOperationTerminalFailed {
+                operation: PackageOperation::Remove,
+                package_names,
+                request_id,
+                error: error.to_string(),
+            };
+        }
+    };
+
+    if config.pacman.write_method == PacmanWriteMethod::Pkexec {
+        return WorkerEvent::PackageOperationTerminalFailed {
+            operation: PackageOperation::Remove,
+            package_names,
+            request_id,
+            error: "pkexec write method is not implemented in this mode yet.".to_string(),
+        };
+    }
+
+    match pacman_terminal_runner::run_remove_in_terminal(
+        &config.terminal.program,
+        &config.terminal.pacman_runner_class,
+        &package_name,
+    ) {
+        Ok(_child) => WorkerEvent::PackageOperationTerminalOpened {
+            operation: PackageOperation::Remove,
+            package_names,
+            request_id,
+        },
+        Err(error) => WorkerEvent::PackageOperationTerminalFailed {
+            operation: PackageOperation::Remove,
+            package_names,
             request_id,
             error: error.to_string(),
         },
@@ -316,10 +422,10 @@ fn categories_from_tools(tools: &[crate::models::BlackArchTool]) -> Vec<String> 
             }
         }
 
-        if let Some(category) = &tool.category {
-            if !categories.iter().any(|item| item == category) {
-                categories.push(category.clone());
-            }
+        if let Some(category) = &tool.category
+            && !categories.iter().any(|item| item == category)
+        {
+            categories.push(category.clone());
         }
     }
     categories.sort();

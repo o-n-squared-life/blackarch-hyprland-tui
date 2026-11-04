@@ -8,6 +8,7 @@ mod event;
 mod models;
 mod pacman;
 mod services;
+mod splash;
 mod ui;
 mod user_state;
 mod utils;

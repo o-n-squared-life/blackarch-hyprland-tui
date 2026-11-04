@@ -2,7 +2,7 @@
 
 A terminal user interface for browsing, searching, installing, removing, and launching BlackArch tools on Arch Linux and Hyprland-oriented desktop environments.
 
-The application uses `ratatui` and `crossterm` for the TUI, `pacman` for package discovery and package operations, and `pkexec` for privileged install/remove actions.
+The application uses `ratatui` and `crossterm` for the TUI, `pacman` for package discovery and package operations, and an interactive terminal with `sudo` for privileged install/remove actions.
 
 ## Features
 
@@ -10,9 +10,9 @@ The application uses `ratatui` and `crossterm` for the TUI, `pacman` for package
 - Filter tools by category, installation status, favorites, and recent usage.
 - Search tools directly from the TUI.
 - View package details, versions, descriptions, categories, and available executables.
-- Install or update a selected package through `pkexec pacman -S --needed --noconfirm`.
+- Install or update a selected package through `sudo pacman -S --needed` in a separate terminal.
 - Queue multiple packages and install them in one batch.
-- Remove installed packages through `pkexec pacman -Rns --noconfirm`.
+- Remove installed packages through `sudo pacman -Rns` in a separate terminal.
 - Launch installed tools in a supported terminal emulator.
 - Store favorites and recent tools locally.
 - Cache package and category metadata for faster startup.
@@ -24,8 +24,7 @@ The application uses `ratatui` and `crossterm` for the TUI, `pacman` for package
 - Rust toolchain with Cargo.
 - `pacman` available in `PATH`.
 - BlackArch repository configured and synchronized.
-- `pkexec` from polkit for install and remove operations.
-- A running polkit authentication agent for graphical privilege prompts.
+- `sudo` available in `PATH` for install and remove operations.
 - A supported terminal emulator for launching tools:
   - `kitty`
   - `foot`
@@ -87,7 +86,7 @@ Command overview:
 
 | Command | Description |
 | --- | --- |
-| `doctor` | Check pacman, polkit, BlackArch package data, cache, and config status. |
+| `doctor` | Check pacman, sudo, terminal, BlackArch package data, cache, and config status. |
 | `categories` | Print available BlackArch groups/categories. |
 | `tools` | Print all available BlackArch tools. |
 | `tools --category <name>` | Print tools from a specific category. |
@@ -146,10 +145,13 @@ show_icons = true
 prefer_cache = true
 sync_on_start = false
 max_package_info_jobs = 8
+write_method = "terminal_sudo"
+auto_refresh_after_write = true
 
 [terminal]
 program = "kitty"
 runner_class = "blackarch-tool-runner"
+pacman_runner_class = "blackarch-pacman-runner"
 hold_after_run = false
 ```
 
@@ -193,16 +195,26 @@ User state includes:
 Install operations use:
 
 ```text
-pkexec pacman -S --needed --noconfirm <packages>
+sudo pacman -S --needed <packages>
 ```
 
 Remove operations use:
 
 ```text
-pkexec pacman -Rns --noconfirm <package>
+sudo pacman -Rns <package>
 ```
 
-The application validates package and executable names before building commands. Privileged package operations require `pkexec` and an active polkit authentication agent.
+The application opens these commands in the configured terminal so sudo password entry and pacman `[Y/n]` confirmation happen outside the TUI. Package writes do not pass `--noconfirm` by default. After the terminal command finishes, press `s` in the TUI to sync package status.
+
+For Hyprland, you can float and center the package operation terminal with rules like:
+
+```ini
+windowrulev2 = float, class:^(blackarch-pacman-runner)$
+windowrulev2 = center, class:^(blackarch-pacman-runner)$
+windowrulev2 = size 1200 750, class:^(blackarch-pacman-runner)$
+```
+
+The application validates package, executable, terminal, and terminal class names before building commands.
 
 ## Development
 
@@ -234,7 +246,8 @@ cargo run -- doctor
 
 Common issues:
 
-- `pkexec not found`: install polkit and ensure `pkexec` is available in `PATH`.
-- `no polkit authentication agent detected`: start a polkit authentication agent in the current desktop session.
+- `sudo not found`: install sudo and ensure it is available in `PATH`.
+- Package terminal does not open: set `[terminal].program` to one of the supported terminal emulators installed on your system.
+- sudo password prompt appears: enter the password in the separate package operation terminal.
 - No BlackArch groups or packages found: verify that the BlackArch repository is configured and run `sudo pacman -Sy`.
 - Terminal launch fails: set `[terminal].program` to one of the supported terminal emulators installed on your system.

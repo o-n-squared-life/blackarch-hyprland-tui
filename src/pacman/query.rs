@@ -53,7 +53,7 @@ pub fn list_all_blackarch_tool_categories() -> Result<Vec<(String, String)>> {
 pub fn build_tool_index() -> Result<Vec<BlackArchTool>> {
     let categories_by_tool = package_categories()?;
 
-    Ok(list_all_available_blackarch_tools()?
+    list_all_available_blackarch_tools()?
         .into_iter()
         .map(|package_name| {
             let fallback_category = categories_by_tool
@@ -62,7 +62,7 @@ pub fn build_tool_index() -> Result<Vec<BlackArchTool>> {
                 .map(String::as_str);
             build_available_tool(&package_name, fallback_category)
         })
-        .collect::<Result<Vec<_>>>()?)
+        .collect::<Result<Vec<_>>>()
 }
 
 pub fn search_blackarch_packages(query: &str) -> Result<Vec<PackageSearchResult>> {
@@ -99,10 +99,10 @@ pub fn build_available_tool(
         return Err(AppError::InvalidPackageName(package_name.to_string()));
     }
 
-    if let Some(category) = fallback_category {
-        if !validate_category_name(category) {
-            return Err(AppError::InvalidCategoryName(category.to_string()));
-        }
+    if let Some(category) = fallback_category
+        && !validate_category_name(category)
+    {
+        return Err(AppError::InvalidCategoryName(category.to_string()));
     }
 
     let status = if is_installed(package_name)? {
@@ -231,36 +231,6 @@ pub fn build_tool(package_name: &str, category: &str) -> Result<BlackArchTool> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pacman_q_command_failure_is_not_installed() {
-        let error = AppError::CommandFailed {
-            command: "pacman -Q missing".to_string(),
-            status: "exit status: 1".to_string(),
-            stderr: "error: package 'missing' was not found".to_string(),
-        };
-
-        assert_eq!(installed_from_command_result(Err(error)).unwrap(), false);
-    }
-
-    #[test]
-    fn pacman_ql_not_installed_returns_empty_executables() {
-        let error = AppError::CommandFailed {
-            command: "pacman -Ql missing".to_string(),
-            status: "exit status: 1".to_string(),
-            stderr: "error: package 'missing' was not found".to_string(),
-        };
-
-        assert_eq!(
-            executables_from_command_result(Err(error)).unwrap(),
-            Vec::<String>::new()
-        );
-    }
-}
-
-#[cfg(test)]
 fn installed_from_command_result(result: Result<String>) -> Result<bool> {
     match result {
         Ok(_) => Ok(true),
@@ -275,5 +245,35 @@ fn executables_from_command_result(result: Result<String>) -> Result<Vec<String>
         Ok(output) => Ok(parser::parse_executables(&output)),
         Err(AppError::CommandFailed { .. }) => Ok(Vec::new()),
         Err(error) => Err(error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pacman_q_command_failure_is_not_installed() {
+        let error = AppError::CommandFailed {
+            command: "pacman -Q missing".to_string(),
+            status: "exit status: 1".to_string(),
+            stderr: "error: package 'missing' was not found".to_string(),
+        };
+
+        assert!(!installed_from_command_result(Err(error)).unwrap());
+    }
+
+    #[test]
+    fn pacman_ql_not_installed_returns_empty_executables() {
+        let error = AppError::CommandFailed {
+            command: "pacman -Ql missing".to_string(),
+            status: "exit status: 1".to_string(),
+            stderr: "error: package 'missing' was not found".to_string(),
+        };
+
+        assert_eq!(
+            executables_from_command_result(Err(error)).unwrap(),
+            Vec::<String>::new()
+        );
     }
 }

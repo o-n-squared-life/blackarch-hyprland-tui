@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::utils::validate::validate_package_name;
 
@@ -220,11 +220,16 @@ pub struct BlackArchCategory {
     pub tool_count: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AppConfig {
+    #[serde(default)]
     pub ui: UiConfig,
+    #[serde(default)]
     pub pacman: PacmanConfig,
+    #[serde(default)]
     pub terminal: TerminalConfig,
+    #[serde(default)]
+    pub splash: SplashConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -238,14 +243,154 @@ pub struct PacmanConfig {
     pub prefer_cache: bool,
     pub sync_on_start: bool,
     pub max_package_info_jobs: usize,
+    #[serde(default = "default_pacman_write_method")]
+    pub write_method: PacmanWriteMethod,
+    #[serde(default = "default_auto_refresh_after_write")]
+    pub auto_refresh_after_write: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum PacmanWriteMethod {
+    TerminalSudo,
+    Pkexec,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct TerminalConfig {
     pub program: String,
     pub runner_class: String,
+    #[serde(default = "default_pacman_runner_class")]
+    pub pacman_runner_class: String,
     #[serde(default)]
     pub hold_after_run: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SplashConfig {
+    #[serde(default = "default_splash_enabled")]
+    pub enabled: bool,
+    #[serde(default, deserialize_with = "deserialize_splash_logo_mode")]
+    pub logo_mode: SplashLogoModeConfig,
+    #[serde(default = "default_splash_logo_path")]
+    pub logo_path: Option<String>,
+    #[serde(default = "default_splash_ascii_logo")]
+    pub ascii_logo: String,
+    #[serde(default = "default_splash_minimum_duration_ms")]
+    pub minimum_duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SplashLogoModeConfig {
+    #[default]
+    Auto,
+    Image,
+    Ascii,
+    None,
+}
+
+impl<'de> Deserialize<'de> for SplashLogoModeConfig {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let value = String::deserialize(deserializer)?;
+        Ok(Self::from_config_str(&value))
+    }
+}
+
+impl SplashLogoModeConfig {
+    pub fn from_config_str(value: &str) -> Self {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "auto" => Self::Auto,
+            "image" => Self::Image,
+            "ascii" => Self::Ascii,
+            "none" => Self::None,
+            _ => Self::Auto,
+        }
+    }
+}
+
+fn default_pacman_write_method() -> PacmanWriteMethod {
+    PacmanWriteMethod::TerminalSudo
+}
+
+fn default_auto_refresh_after_write() -> bool {
+    true
+}
+
+fn default_splash_enabled() -> bool {
+    true
+}
+
+fn default_splash_logo_path() -> Option<String> {
+    Some("~/.config/blackarch-hypr-tui/logo.png".to_string())
+}
+
+fn default_splash_ascii_logo() -> String {
+    "default".to_string()
+}
+
+fn default_splash_minimum_duration_ms() -> u64 {
+    2_000
+}
+
+fn deserialize_splash_logo_mode<'de, D>(
+    deserializer: D,
+) -> std::result::Result<SplashLogoModeConfig, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    SplashLogoModeConfig::deserialize(deserializer)
+}
+
+fn default_pacman_runner_class() -> String {
+    "blackarch-pacman-runner".to_string()
+}
+
+impl Default for UiConfig {
+    fn default() -> Self {
+        Self {
+            theme: "catppuccin-mocha".to_string(),
+            show_icons: true,
+        }
+    }
+}
+
+impl Default for PacmanConfig {
+    fn default() -> Self {
+        Self {
+            prefer_cache: true,
+            sync_on_start: false,
+            max_package_info_jobs: 8,
+            write_method: PacmanWriteMethod::TerminalSudo,
+            auto_refresh_after_write: true,
+        }
+    }
+}
+
+impl Default for TerminalConfig {
+    fn default() -> Self {
+        Self {
+            program: "kitty".to_string(),
+            runner_class: "blackarch-tool-runner".to_string(),
+            pacman_runner_class: "blackarch-pacman-runner".to_string(),
+            hold_after_run: false,
+        }
+    }
+}
+
+impl Default for SplashConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            logo_mode: SplashLogoModeConfig::Auto,
+            logo_path: default_splash_logo_path(),
+            ascii_logo: default_splash_ascii_logo(),
+            minimum_duration_ms: default_splash_minimum_duration_ms(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -254,24 +399,67 @@ pub struct CacheMetadata {
     pub tool_count: usize,
 }
 
-impl Default for AppConfig {
-    fn default() -> Self {
-        Self {
-            ui: UiConfig {
-                theme: "catppuccin-mocha".to_string(),
-                show_icons: true,
-            },
-            pacman: PacmanConfig {
-                prefer_cache: true,
-                sync_on_start: false,
-                max_package_info_jobs: 8,
-            },
-            terminal: TerminalConfig {
-                program: "kitty".to_string(),
-                runner_class: "blackarch-tool-runner".to_string(),
-                hold_after_run: false,
-            },
+#[cfg(test)]
+mod config_tests {
+    use super::*;
+
+    #[test]
+    fn default_config_includes_splash_defaults() {
+        let config = AppConfig::default();
+
+        assert!(config.splash.enabled);
+        assert_eq!(config.splash.logo_mode, SplashLogoModeConfig::Auto);
+        assert_eq!(
+            config.splash.logo_path.as_deref(),
+            Some("~/.config/blackarch-hypr-tui/logo.png")
+        );
+        assert_eq!(config.splash.minimum_duration_ms, 2_000);
+    }
+
+    #[test]
+    fn splash_logo_modes_parse_from_toml() {
+        for (value, expected) in [
+            ("auto", SplashLogoModeConfig::Auto),
+            ("image", SplashLogoModeConfig::Image),
+            ("ascii", SplashLogoModeConfig::Ascii),
+            ("none", SplashLogoModeConfig::None),
+        ] {
+            let config: AppConfig = toml::from_str(&format!("[splash]\nlogo_mode = \"{value}\"\n"))
+                .expect("config should parse");
+
+            assert_eq!(config.splash.logo_mode, expected);
         }
+    }
+
+    #[test]
+    fn invalid_splash_logo_mode_falls_back_to_auto() {
+        let config: AppConfig = toml::from_str("[splash]\nlogo_mode = \"bad\"\n")
+            .expect("invalid logo mode should not fail config parsing");
+
+        assert_eq!(config.splash.logo_mode, SplashLogoModeConfig::Auto);
+    }
+
+    #[test]
+    fn existing_config_without_splash_still_parses() {
+        let config: AppConfig = toml::from_str(
+            r#"
+            [ui]
+            theme = "catppuccin-mocha"
+            show_icons = true
+
+            [pacman]
+            prefer_cache = true
+            sync_on_start = false
+            max_package_info_jobs = 8
+
+            [terminal]
+            program = "kitty"
+            runner_class = "blackarch-tool-runner"
+            "#,
+        )
+        .expect("legacy config should parse");
+
+        assert_eq!(config.splash, SplashConfig::default());
     }
 }
 

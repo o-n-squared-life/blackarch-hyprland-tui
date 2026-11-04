@@ -18,13 +18,15 @@ use crate::{
     error::{AppError, Result},
     event,
     models::{
-        ActionMenuItem, ActionMenuState, BlackArchTool, ConfirmAction, ConfirmModalState,
-        InstallQueue, PasswordInputModalState, RecentTool, ToolStatus, UserState,
+        ActionMenuItem, ActionMenuState, AppConfig, BlackArchTool, ConfirmAction,
+        ConfirmModalState, InstallQueue, PasswordInputModalState, RecentTool, ToolStatus,
+        UserState,
     },
+    splash::logo::{SplashLogoState, load_splash_logo_state},
     ui,
     user_state::store as user_store,
     utils::validate::validate_package_name,
-    worker::{WorkerCommand, WorkerEvent, start_worker},
+    worker::{PackageOperation, WorkerCommand, WorkerEvent, start_worker},
 };
 
 const VIRTUAL_CATEGORIES: [&str; 4] = ["All Tools", "Installed", "Favorites", "Recent"];
@@ -37,7 +39,43 @@ pub enum FocusPane {
     Search,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppScreen {
+    Splash,
+    Main,
+    Error,
+}
+
+#[derive(Debug, Clone)]
+pub struct SplashState {
+    pub title: String,
+    pub subtitle: String,
+    pub status: String,
+    pub progress: Option<u16>,
+    pub started_at: Instant,
+    pub minimum_duration_ms: u64,
+    pub spinner_index: usize,
+    pub logo: SplashLogoState,
+}
+
+impl Default for SplashState {
+    fn default() -> Self {
+        Self {
+            title: "BlackArch TUI".to_string(),
+            subtitle: "BlackArch Repository Manager".to_string(),
+            status: "Starting...".to_string(),
+            progress: None,
+            started_at: Instant::now(),
+            minimum_duration_ms: 2_000,
+            spinner_index: 0,
+            logo: SplashLogoState::default(),
+        }
+    }
+}
+
 pub struct App {
+    pub screen: AppScreen,
+    pub splash: SplashState,
     pub tools: Vec<BlackArchTool>,
     pub filtered_tools: Vec<BlackArchTool>,
     pub categories: Vec<String>,
@@ -66,11 +104,15 @@ pub struct App {
     pub current_remove_request_id: Option<u64>,
     pub privilege_status: Option<PrivilegeStatus>,
     pub should_quit: bool,
+    pub terminal_name: String,
+    initial_data_loaded: bool,
 }
 
 impl App {
     pub fn new() -> Self {
         Self {
+            screen: AppScreen::Splash,
+            splash: SplashState::default(),
             tools: Vec::new(),
             filtered_tools: Vec::new(),
             categories: VIRTUAL_CATEGORIES
@@ -102,13 +144,21 @@ impl App {
             current_remove_request_id: None,
             privilege_status: None,
             should_quit: false,
+            terminal_name: String::new(),
+            initial_data_loaded: false,
         }
     }
+    
 
     pub fn load_user_state(&mut self) -> Result<()> {
         self.user_state = user_store::load_user_state()?;
         self.apply_user_state_to_tools();
         Ok(())
+    }
+
+    pub fn apply_splash_config(&mut self, config: &AppConfig) {
+        self.splash.minimum_duration_ms = config.splash.minimum_duration_ms;
+        self.splash.logo = load_splash_logo_state(config);
     }
 
     #[allow(dead_code)]
@@ -117,9 +167,14 @@ impl App {
     }
 
     pub fn begin_initial_load(&mut self, worker_tx: &mpsc::Sender<WorkerCommand>) {
+        self.screen = AppScreen::Splash;
+        self.initial_data_loaded = false;
+        self.splash.started_at = Instant::now();
+        self.splash.spinner_index = 0;
         self.loading = true;
         self.status_message = "Loading BlackArch tools...".to_string();
         self.error_message = None;
+        self.update_splash_status("Checking configuration...", Some(20));
         self.refresh_privilege_status();
         let _ = worker_tx.send(WorkerCommand::LoadInitialData);
     }
@@ -129,6 +184,46 @@ impl App {
         self.status_message = "Syncing cache...".to_string();
         self.error_message = None;
         let _ = worker_tx.send(WorkerCommand::SyncBasicCache);
+    }
+
+    pub fn update_splash_status(&mut self, status: impl Into<String>, progress: Option<u16>) {
+        let status = status.into();
+        self.splash.status = status.clone();
+        self.splash.progress = progress.map(|value| value.min(100));
+        self.status_message = status;
+    }
+
+    pub fn splash_minimum_duration_elapsed(&self) -> bool {
+        self.splash.started_at.elapsed() >= Duration::from_millis(self.splash.minimum_duration_ms)
+    }
+
+    pub fn try_finish_splash(&mut self) {
+        if self.screen == AppScreen::Splash
+            && self.initial_data_loaded
+            && self.splash_minimum_duration_elapsed()
+        {
+            self.enter_main_screen();
+        }
+    }
+
+    pub fn enter_main_screen(&mut self) {
+        self.screen = AppScreen::Main;
+    }
+
+    pub fn enter_error_screen(&mut self, error: String) {
+        self.screen = AppScreen::Error;
+        self.loading = false;
+        self.detail_loading = false;
+        self.error_message = Some(error);
+        self.status_message = "Backend error".to_string();
+    }
+
+    pub fn tick(&mut self) {
+        if self.screen == AppScreen::Splash {
+            let elapsed = self.splash.started_at.elapsed().as_millis() / 100;
+            self.splash.spinner_index = (elapsed as usize) % 10;
+            self.try_finish_splash();
+        }
     }
 
     pub fn apply_filters(&mut self) {
@@ -163,15 +258,14 @@ impl App {
             });
         }
 
-        if let Some(package_name) = selected_package {
-            if let Some(index) = self
+        if let Some(package_name) = selected_package
+            && let Some(index) = self
                 .filtered_tools
                 .iter()
                 .position(|tool| tool.package_name == package_name)
-            {
-                self.selected_tool_index = index;
-                return;
-            }
+        {
+            self.selected_tool_index = index;
+            return;
         }
 
         if self.filtered_tools.is_empty() {
@@ -237,11 +331,11 @@ impl App {
         self.mark_selected_tool_pending_detail();
     }
 
-    pub fn set_search_query(&mut self, query: String) {
-        self.search_query = query;
-        self.apply_filters();
-        self.mark_selected_tool_pending_detail();
-    }
+    // pub fn set_search_query(&mut self, query: String) {
+    //     self.search_query = query;
+    //     self.apply_filters();
+    //     self.mark_selected_tool_pending_detail();
+    // }
 
     pub fn clear_error(&mut self) {
         self.error_message = None;
@@ -268,15 +362,15 @@ impl App {
     }
 
     pub fn push_search_char(&mut self, ch: char) {
-        let mut query = self.search_query.clone();
-        query.push(ch);
-        self.set_search_query(query);
+        self.search_query.push(ch);
+        self.apply_filters();
+        self.mark_selected_tool_pending_detail();
     }
 
     pub fn pop_search_char(&mut self) {
-        let mut query = self.search_query.clone();
-        query.pop();
-        self.set_search_query(query);
+        self.search_query.pop();
+        self.apply_filters();
+        self.mark_selected_tool_pending_detail();
     }
 
     pub fn toggle_selected_favorite(&mut self) -> Result<()> {
@@ -552,14 +646,13 @@ impl App {
             return;
         }
 
-        self.refresh_privilege_status();
         self.confirm_modal = ConfirmModalState {
             visible: true,
             title: "Remove Package".to_string(),
             message: format!(
-                "Package: {package_name}\n\nThis will remove the package and unused dependencies using pacman."
+                "Package: {package_name}\n\nThis will remove the package and unused dependencies using pacman.\nPassword and pacman confirmation will appear in a separate terminal."
             ),
-            command_preview: Some(format!("pkexec pacman -Rns --noconfirm {package_name}")),
+            command_preview: Some(format!("sudo pacman -Rns {package_name}")),
             confirm_label: "Remove".to_string(),
             cancel_label: "Cancel".to_string(),
             selected_confirm: false,
@@ -595,7 +688,6 @@ impl App {
             return;
         }
 
-        self.refresh_privilege_status();
         let title = if packages.len() == 1 {
             "Install Package".to_string()
         } else {
@@ -603,19 +695,16 @@ impl App {
         };
         let message = if packages.len() == 1 {
             format!(
-                "Package: {}\n\nThis will install or update this package using pacman.\nA system authentication prompt may appear.",
+                "Package: {}\n\nThis will install or update this package using pacman.\nPassword and pacman confirmation will appear in a separate terminal.",
                 packages[0]
             )
         } else {
             format!(
-                "Packages: {}\n\nThis will install or update all queued packages using pacman.\nA system authentication prompt may appear.",
+                "Packages: {}\n\nThis will install or update all queued packages using pacman.\nPassword and pacman confirmation will appear in a separate terminal.",
                 packages.len()
             )
         };
-        let command_preview = format!(
-            "pkexec pacman -S --needed --noconfirm {}",
-            packages.join(" ")
-        );
+        let command_preview = format!("sudo pacman -S --needed {}", packages.join(" "));
 
         self.confirm_modal = ConfirmModalState {
             visible: true,
@@ -631,21 +720,6 @@ impl App {
 
     pub fn refresh_privilege_status(&mut self) {
         self.privilege_status = Some(privilege::check_privilege_status());
-    }
-
-    fn ensure_install_privileges_ready(&mut self) -> Result<()> {
-        self.refresh_privilege_status();
-        if self
-            .privilege_status
-            .as_ref()
-            .is_some_and(|status| !status.pkexec_found)
-        {
-            return Err(AppError::Config(
-                "pkexec not found. Install polkit and make sure a polkit authentication agent is running."
-                    .to_string(),
-            ));
-        }
-        Ok(())
     }
 
     #[allow(dead_code)]
@@ -734,7 +808,6 @@ impl App {
             return Ok(());
         }
 
-        self.ensure_install_privileges_ready()?;
         for package_name in &packages {
             self.validate_install_package(package_name)?;
         }
@@ -744,9 +817,9 @@ impl App {
         self.current_install_request_id = Some(request_id);
         self.install_queue_modal_visible = false;
         self.error_message = None;
-        self.status_message = "Waiting for authentication prompt...".to_string();
+        self.status_message = "Opening install terminal...".to_string();
 
-        let _ = worker_tx.send(WorkerCommand::InstallPackages {
+        let _ = worker_tx.send(WorkerCommand::InstallPackagesInteractive {
             package_names: packages,
             request_id,
         });
@@ -824,25 +897,14 @@ impl App {
         }
 
         self.validate_remove_package(&package_name)?;
-        self.refresh_privilege_status();
-        if self
-            .privilege_status
-            .as_ref()
-            .is_some_and(|status| !status.pkexec_found)
-        {
-            return Err(AppError::Config(
-                "pkexec not found. Install polkit and make sure a polkit authentication agent is running."
-                    .to_string(),
-            ));
-        }
 
         let request_id = self.next_request_id();
         self.install_in_progress = true;
         self.current_remove_request_id = Some(request_id);
         self.error_message = None;
-        self.status_message = "Waiting for authentication prompt...".to_string();
+        self.status_message = "Opening remove terminal...".to_string();
 
-        let _ = worker_tx.send(WorkerCommand::RemovePackage {
+        let _ = worker_tx.send(WorkerCommand::RemovePackageInteractive {
             package_name,
             request_id,
         });
@@ -954,14 +1016,27 @@ impl App {
 
     pub fn handle_worker_event(&mut self, event: WorkerEvent) {
         match event {
+            WorkerEvent::StartupProgress { status, progress } => {
+                if self.screen == AppScreen::Splash {
+                    self.update_splash_status(status, progress);
+                }
+            }
             WorkerEvent::InitialDataLoaded { tools, categories } => {
                 self.set_backend_data(categories, tools);
                 self.apply_user_state_to_tools();
                 self.apply_filters();
                 self.loading = false;
                 self.error_message = None;
-                self.status_message = format!("Ready • {} tools loaded", self.tools.len());
+                self.update_splash_status(
+                    format!("Ready • {} tools loaded", self.tools.len()),
+                    Some(100),
+                );
+                self.initial_data_loaded = true;
                 self.mark_selected_tool_pending_detail();
+                self.try_finish_splash();
+            }
+            WorkerEvent::InitialDataFailed { error } => {
+                self.enter_error_screen(error);
             }
             WorkerEvent::BasicCacheSynced { tools, categories } => {
                 self.set_backend_data(categories, tools);
@@ -1000,22 +1075,20 @@ impl App {
             WorkerEvent::ToolRunStarted {
                 package_name,
                 executable,
-                request_id,
+                request_id: _,
             } => {
                 self.status_message = format!("Launched {executable}");
                 self.error_message = None;
                 self.add_recent_in_memory(package_name, Some(executable));
-                let _ = request_id;
                 self.apply_filters();
             }
             WorkerEvent::ToolRunFailed {
                 package_name,
                 error,
-                request_id,
+                request_id: _,
             } => {
                 self.status_message = format!("Failed to launch {package_name}");
                 self.error_message = Some(error);
-                let _ = request_id;
             }
             WorkerEvent::PackageInstallStarted {
                 package_name,
@@ -1097,11 +1170,60 @@ impl App {
                     self.apply_remove_failure(&package_name, error);
                 }
             }
+            WorkerEvent::PackageOperationTerminalOpened {
+                operation,
+                package_names,
+                request_id,
+            } => match operation {
+                PackageOperation::Install => {
+                    if self.current_install_request_id == Some(request_id) {
+                        self.install_in_progress = false;
+                        self.current_install_request_id = None;
+                        self.error_message = None;
+                        self.status_message =
+                            "Opened install terminal. Complete the prompt there, then press s to sync."
+                                .to_string();
+                    }
+                }
+                PackageOperation::Remove => {
+                    if self.current_remove_request_id == Some(request_id) {
+                        self.install_in_progress = false;
+                        self.current_remove_request_id = None;
+                        self.error_message = None;
+                        let package_name = package_names.first().map_or("package", String::as_str);
+                        self.status_message = format!(
+                            "Opened remove terminal for {package_name}. Complete the prompt there, then press s to sync."
+                        );
+                    }
+                }
+            },
+            WorkerEvent::PackageOperationTerminalFailed {
+                operation,
+                package_names,
+                request_id,
+                error,
+            } => match operation {
+                PackageOperation::Install => {
+                    if self.current_install_request_id == Some(request_id) {
+                        self.apply_batch_install_failure(&package_names, error);
+                    }
+                }
+                PackageOperation::Remove => {
+                    if self.current_remove_request_id == Some(request_id) {
+                        let package_name = package_names.first().map_or("package", String::as_str);
+                        self.apply_remove_failure(package_name, error);
+                    }
+                }
+            },
             WorkerEvent::TaskFailed { label, error } => {
                 self.loading = false;
                 self.detail_loading = false;
-                self.error_message = Some(error);
-                self.status_message = format!("{label} failed");
+                if label == "initial data" && self.screen == AppScreen::Splash {
+                    self.enter_error_screen(error);
+                } else {
+                    self.error_message = Some(error);
+                    self.status_message = format!("{label} failed");
+                }
             }
         }
     }
@@ -1362,6 +1484,10 @@ pub fn run() -> Result<()> {
     let (worker_tx, worker_rx) = mpsc::channel::<WorkerCommand>();
     let (event_tx, event_rx) = mpsc::channel::<WorkerEvent>();
     let _worker = start_worker(worker_rx, event_tx);
+    if let Ok(config) = crate::config::settings::load_config() {
+        app.apply_splash_config(&config);
+        app.terminal_name = config.terminal.program.clone();
+    }
     if let Err(error) = app.load_user_state() {
         app.error_message = Some(error.to_string());
         app.status_message = "Failed to load local user state".to_string();
@@ -1490,6 +1616,7 @@ fn run_loop(
         }
 
         app.maybe_dispatch_debounced_tasks(worker_tx);
+        app.tick();
         terminal.draw(|frame| ui::render(frame, app))?;
     }
 
@@ -1499,6 +1626,140 @@ fn run_loop(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn app_starts_on_splash_screen() {
+        let app = App::new();
+
+        assert_eq!(app.screen, AppScreen::Splash);
+        assert_eq!(app.splash.title, "BlackArch TUI");
+        assert_eq!(app.splash.subtitle, "BlackArch Repository Manager");
+        assert_eq!(app.splash.status, "Starting...");
+        assert_eq!(app.splash.progress, None);
+        assert!(app.splash.minimum_duration_ms > 0);
+    }
+
+    #[test]
+    fn update_splash_status_updates_status_and_clamps_progress() {
+        let mut app = App::new();
+
+        app.update_splash_status("Loading BlackArch tools...", Some(150));
+
+        assert_eq!(app.splash.status, "Loading BlackArch tools...");
+        assert_eq!(app.splash.progress, Some(100));
+        assert_eq!(app.status_message, "Loading BlackArch tools...");
+    }
+
+    #[test]
+    fn splash_minimum_duration_logic_uses_started_at() {
+        let mut app = App::new();
+        app.splash.minimum_duration_ms = 300;
+        app.splash.started_at = Instant::now();
+
+        assert!(!app.splash_minimum_duration_elapsed());
+
+        app.splash.started_at = Instant::now() - Duration::from_millis(301);
+
+        assert!(app.splash_minimum_duration_elapsed());
+    }
+
+    #[test]
+    fn enter_main_screen_changes_screen() {
+        let mut app = App::new();
+
+        app.enter_main_screen();
+
+        assert_eq!(app.screen, AppScreen::Main);
+    }
+
+    #[test]
+    fn enter_error_screen_stores_error() {
+        let mut app = App::new();
+
+        app.enter_error_screen("no blackarch groups".to_string());
+
+        assert_eq!(app.screen, AppScreen::Error);
+        assert_eq!(app.error_message.as_deref(), Some("no blackarch groups"));
+        assert!(!app.loading);
+    }
+
+    #[test]
+    fn try_finish_splash_waits_for_data() {
+        let mut app = App::new();
+        app.splash.started_at = Instant::now() - Duration::from_millis(1_000);
+
+        app.try_finish_splash();
+
+        assert_eq!(app.screen, AppScreen::Splash);
+    }
+
+    #[test]
+    fn try_finish_splash_waits_for_minimum_duration() {
+        let mut app = App::new();
+        app.initial_data_loaded = true;
+        app.splash.minimum_duration_ms = 1_000;
+        app.splash.started_at = Instant::now();
+
+        app.try_finish_splash();
+
+        assert_eq!(app.screen, AppScreen::Splash);
+    }
+
+    #[test]
+    fn try_finish_splash_enters_main_when_ready() {
+        let mut app = App::new();
+        app.initial_data_loaded = true;
+        app.splash.minimum_duration_ms = 300;
+        app.splash.started_at = Instant::now() - Duration::from_millis(301);
+
+        app.try_finish_splash();
+
+        assert_eq!(app.screen, AppScreen::Main);
+    }
+
+    #[test]
+    fn initial_data_loaded_respects_minimum_splash_duration() {
+        let mut app = App::new();
+        app.splash.minimum_duration_ms = 1_000;
+        app.splash.started_at = Instant::now();
+
+        app.handle_worker_event(WorkerEvent::InitialDataLoaded {
+            tools: vec![tool("sqlmap")],
+            categories: vec!["blackarch-webapp".to_string()],
+        });
+
+        assert!(app.initial_data_loaded);
+        assert_eq!(app.screen, AppScreen::Splash);
+    }
+
+    #[test]
+    fn initial_data_loaded_enters_main_after_minimum_duration() {
+        let mut app = App::new();
+        app.splash.minimum_duration_ms = 300;
+        app.splash.started_at = Instant::now() - Duration::from_millis(301);
+
+        app.handle_worker_event(WorkerEvent::InitialDataLoaded {
+            tools: vec![tool("sqlmap")],
+            categories: vec!["blackarch-webapp".to_string()],
+        });
+
+        assert_eq!(app.screen, AppScreen::Main);
+    }
+
+    #[test]
+    fn initial_data_failure_enters_error_screen() {
+        let mut app = App::new();
+
+        app.handle_worker_event(WorkerEvent::InitialDataFailed {
+            error: "no blackarch groups detected".to_string(),
+        });
+
+        assert_eq!(app.screen, AppScreen::Error);
+        assert_eq!(
+            app.error_message.as_deref(),
+            Some("no blackarch groups detected")
+        );
+    }
 
     #[test]
     fn stale_detail_result_is_ignored() {
@@ -1635,7 +1896,7 @@ mod tests {
         assert!(!app.confirm_modal.selected_confirm);
         assert_eq!(
             app.confirm_modal.command_preview.as_deref(),
-            Some("pkexec pacman -S --needed --noconfirm sqlmap")
+            Some("sudo pacman -S --needed sqlmap")
         );
     }
 
@@ -1667,20 +1928,12 @@ mod tests {
         let mut app = app_with_tools(vec![tool("sqlmap")]);
         app.open_install_confirmation();
         app.toggle_confirmation_selection();
-        // Simulate polkit agent being detected to use pkexec
-        app.privilege_status = Some(privilege::PrivilegeStatus {
-            pkexec_found: true,
-            polkit_agent_detected: true,
-            detected_agent: Some("test-agent".to_string()),
-            warnings: vec![],
-        });
-
         app.confirm_modal_action(&tx).unwrap();
 
         let command = rx.try_recv().unwrap();
         assert!(matches!(
             command,
-            WorkerCommand::InstallPackages { package_names, .. } if package_names == vec!["sqlmap".to_string()]
+            WorkerCommand::InstallPackagesInteractive { package_names, .. } if package_names == vec!["sqlmap".to_string()]
         ));
     }
 
@@ -1778,7 +2031,7 @@ mod tests {
         assert_eq!(app.confirm_modal.confirm_label, "Remove");
         assert_eq!(
             app.confirm_modal.command_preview.as_deref(),
-            Some("pkexec pacman -Rns --noconfirm sqlmap")
+            Some("sudo pacman -Rns sqlmap")
         );
     }
 
@@ -1825,24 +2078,17 @@ mod tests {
         let mut app = app_with_tools(vec![installed]);
         app.open_remove_confirmation_for_selected_package();
         app.toggle_confirmation_selection();
-        app.privilege_status = Some(privilege::PrivilegeStatus {
-            pkexec_found: true,
-            polkit_agent_detected: true,
-            detected_agent: Some("test-agent".to_string()),
-            warnings: vec![],
-        });
-
         app.confirm_modal_action(&tx).unwrap();
 
         let command = rx.try_recv().unwrap();
         assert!(matches!(
             command,
-            WorkerCommand::RemovePackage { package_name, .. } if package_name == "sqlmap"
+            WorkerCommand::RemovePackageInteractive { package_name, .. } if package_name == "sqlmap"
         ));
     }
 
     #[test]
-    fn confirm_remove_uses_pkexec_without_polkit_agent() {
+    fn confirm_remove_uses_interactive_terminal_without_polkit_agent() {
         let (tx, rx) = mpsc::channel();
         let mut installed = tool("sqlmap");
         installed.status = ToolStatus::Installed;
@@ -1861,7 +2107,7 @@ mod tests {
         let command = rx.try_recv().unwrap();
         assert!(matches!(
             command,
-            WorkerCommand::RemovePackage { package_name, .. } if package_name == "sqlmap"
+            WorkerCommand::RemovePackageInteractive { package_name, .. } if package_name == "sqlmap"
         ));
     }
 

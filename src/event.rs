@@ -3,7 +3,7 @@ use std::sync::mpsc;
 use crossterm::event::{self, Event, KeyCode};
 
 use crate::{
-    app::{App, FocusPane},
+    app::{App, AppScreen, FocusPane},
     error::Result,
     worker::WorkerCommand,
 };
@@ -12,6 +12,12 @@ pub fn handle_events(app: &mut App, worker_tx: &mpsc::Sender<WorkerCommand>) -> 
     let Event::Key(key) = event::read()? else {
         return Ok(());
     };
+
+    match app.screen {
+        AppScreen::Splash => return handle_splash_key(app, key.code),
+        AppScreen::Error => return handle_error_key(app, key.code, worker_tx),
+        AppScreen::Main => {}
+    }
 
     if app.confirm_modal.visible {
         return handle_confirmation_modal_key(app, key.code, worker_tx);
@@ -70,6 +76,29 @@ pub fn handle_events(app: &mut App, worker_tx: &mpsc::Sender<WorkerCommand>) -> 
                 "Help: ↑↓ move • Tab focus/exit search • / search • s sync • d details • q quit"
                     .to_string();
         }
+        _ => {}
+    }
+
+    Ok(())
+}
+
+fn handle_splash_key(app: &mut App, code: KeyCode) -> Result<()> {
+    match code {
+        KeyCode::Char('q') | KeyCode::Esc => app.should_quit = true,
+        _ => {}
+    }
+
+    Ok(())
+}
+
+fn handle_error_key(
+    app: &mut App,
+    code: KeyCode,
+    worker_tx: &mpsc::Sender<WorkerCommand>,
+) -> Result<()> {
+    match code {
+        KeyCode::Char('q') => app.should_quit = true,
+        KeyCode::Char('s') => app.begin_initial_load(worker_tx),
         _ => {}
     }
 

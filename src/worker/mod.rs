@@ -1,5 +1,5 @@
 pub mod message;
 pub mod tasks;
 
-pub use message::{WorkerCommand, WorkerEvent};
+pub use message::{PackageOperation, WorkerCommand, WorkerEvent};
 pub use tasks::start_worker;

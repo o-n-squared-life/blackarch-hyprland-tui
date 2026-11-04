@@ -1,5 +1,11 @@
 use crate::models::{BlackArchTool, PackageSearchResult};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PackageOperation {
+    Install,
+    Remove,
+}
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum WorkerCommand {
@@ -34,7 +40,15 @@ pub enum WorkerCommand {
         package_names: Vec<String>,
         request_id: u64,
     },
+    InstallPackagesInteractive {
+        package_names: Vec<String>,
+        request_id: u64,
+    },
     RemovePackage {
+        package_name: String,
+        request_id: u64,
+    },
+    RemovePackageInteractive {
         package_name: String,
         request_id: u64,
     },
@@ -43,9 +57,16 @@ pub enum WorkerCommand {
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum WorkerEvent {
+    StartupProgress {
+        status: String,
+        progress: Option<u16>,
+    },
     InitialDataLoaded {
         tools: Vec<BlackArchTool>,
         categories: Vec<String>,
+    },
+    InitialDataFailed {
+        error: String,
     },
     BasicCacheSynced {
         tools: Vec<BlackArchTool>,
@@ -120,6 +141,17 @@ pub enum WorkerEvent {
     },
     PackageRemoveFailed {
         package_name: String,
+        request_id: u64,
+        error: String,
+    },
+    PackageOperationTerminalOpened {
+        operation: PackageOperation,
+        package_names: Vec<String>,
+        request_id: u64,
+    },
+    PackageOperationTerminalFailed {
+        operation: PackageOperation,
+        package_names: Vec<String>,
         request_id: u64,
         error: String,
     },

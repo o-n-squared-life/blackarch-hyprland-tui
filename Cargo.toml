@@ -3,6 +3,11 @@ name = "blackarch-hyprland-tui"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+default = ["ascii-logo"]
+ascii-logo = []
+image-logo = []
+
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }

@@ -8,8 +8,9 @@ use ratatui::{
 
 use crate::{
     actions::action_menu,
-    app::{App, FocusPane, display_category_name},
+    app::{App, AppScreen, FocusPane, display_category_name},
     models::{BlackArchTool, ConfirmAction, ToolStatus},
+    splash::{ascii_logo, image_logo, logo},
 };
 
 const BG: Color = Color::Rgb(24, 24, 37);
@@ -25,6 +26,14 @@ const RED: Color = Color::Rgb(243, 139, 168);
 const WHITE: Color = Color::Rgb(245, 245, 255);
 
 pub fn render(frame: &mut Frame, app: &App) {
+    match app.screen {
+        AppScreen::Splash => render_splash(frame, app),
+        AppScreen::Main => render_main(frame, app),
+        AppScreen::Error => render_error(frame, app),
+    }
+}
+
+fn render_main(frame: &mut Frame, app: &App) {
     let area = frame.area();
     frame.render_widget(Clear, area);
 
@@ -52,6 +61,185 @@ pub fn render(frame: &mut Frame, app: &App) {
     }
 }
 
+fn render_splash(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    frame.render_widget(Clear, area);
+    frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
+
+    if area.width < 42 || area.height < 12 {
+        let minimal = Paragraph::new(Line::from(vec![
+            Span::styled(
+                app.splash.title.clone(),
+                Style::default().fg(MAUVE).add_modifier(Modifier::BOLD),
+            ),
+            Span::styled(" - Loading...", Style::default().fg(TEXT)),
+        ]))
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(BG));
+        frame.render_widget(minimal, area);
+        return;
+    }
+
+    let width = area.width.min(54);
+    let height = if app.splash.logo.enabled {
+        18.min(area.height.saturating_sub(2)).max(13)
+    } else {
+        15.min(area.height.saturating_sub(2)).max(11)
+    };
+    let panel = centered_rect_exact(width, height, area);
+    let progress_line = match app.splash.progress {
+        Some(progress) => {
+            let progress = progress.min(100);
+            Line::from(vec![
+                Span::styled(progress_bar(progress, 18), Style::default().fg(CYAN)),
+                Span::styled(format!(" {progress}%"), Style::default().fg(GREEN)),
+            ])
+        }
+        None => Line::from(vec![
+            Span::styled(
+                spinner_frame(app.splash.spinner_index),
+                Style::default().fg(CYAN).add_modifier(Modifier::BOLD),
+            ),
+            Span::raw(" "),
+            Span::styled(app.splash.status.clone(), Style::default().fg(TEXT)),
+        ]),
+    };
+
+    let status_line = if app.splash.progress.is_some() {
+        Line::from(Span::styled(
+            app.splash.status.clone(),
+            Style::default().fg(TEXT),
+        ))
+    } else {
+        Line::raw("")
+    };
+
+    let mut content = vec![Line::raw("")];
+    content.extend(splash_logo_lines(panel, app));
+    content.extend([
+        Line::from(Span::styled(
+            app.splash.title.clone(),
+            Style::default().fg(MAUVE).add_modifier(Modifier::BOLD),
+        )),
+        Line::from(Span::styled(
+            app.splash.subtitle.clone(),
+            Style::default().fg(MUTED),
+        )),
+        Line::raw(""),
+        status_line,
+        Line::raw(""),
+        progress_line,
+        Line::raw(""),
+        Line::from(Span::styled("Press q to quit", Style::default().fg(MUTED))),
+    ]);
+
+    let splash = Paragraph::new(content)
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(BG))
+        .block(base_block().style(Style::default().bg(BG).fg(TEXT)));
+
+    frame.render_widget(splash, panel);
+}
+
+fn splash_logo_lines(panel: Rect, app: &App) -> Vec<Line<'static>> {
+    let state = &app.splash.logo;
+    if !state.enabled {
+        return Vec::new();
+    }
+
+    if logo::should_use_image_logo(state)
+        && matches!(
+            image_logo::can_attempt_image_render(state.image_path.as_deref()),
+            image_logo::ImageRenderStatus::Rendered
+        )
+    {
+        return vec![Line::from(Span::styled(
+            "[image logo]",
+            Style::default().fg(CYAN).add_modifier(Modifier::BOLD),
+        ))];
+    }
+
+    if !logo::should_use_ascii_logo(state) {
+        return Vec::new();
+    }
+
+    let logo_height = panel.height.saturating_sub(10);
+    let mut lines = ascii_logo::select_ascii_logo(panel.width.saturating_sub(4), logo_height)
+        .into_iter()
+        .map(|line| Line::from(Span::styled(line, Style::default().fg(CYAN))))
+        .collect::<Vec<_>>();
+
+    if state.fallback_used && panel.height >= 16 {
+        lines.push(Line::from(Span::styled(
+            "Using ASCII fallback",
+            Style::default().fg(MUTED),
+        )));
+    }
+
+    lines
+}
+
+fn render_error(frame: &mut Frame, app: &App) {
+    let area = frame.area();
+    frame.render_widget(Clear, area);
+    frame.render_widget(Block::default().style(Style::default().bg(BG)), area);
+
+    if area.width < 42 || area.height < 10 {
+        let message = app.error_message.as_deref().unwrap_or("Startup failed");
+        let minimal = Paragraph::new(Line::from(Span::styled(
+            truncate(message, area.width.saturating_sub(1) as usize),
+            Style::default().fg(AMBER),
+        )))
+        .alignment(Alignment::Center)
+        .style(Style::default().bg(BG));
+        frame.render_widget(minimal, area);
+        return;
+    }
+
+    let popup = centered_rect(70, 62, area);
+    let message = app
+        .error_message
+        .as_deref()
+        .unwrap_or("Failed to load BlackArch tools.");
+    let lines = vec![
+        Line::from(Span::styled(
+            "Failed to load BlackArch tools.",
+            Style::default().fg(AMBER).add_modifier(Modifier::BOLD),
+        )),
+        Line::raw(""),
+        Line::from(vec![
+            Span::styled("Reason: ", Style::default().fg(MUTED)),
+            Span::styled(message.to_string(), Style::default().fg(TEXT)),
+        ]),
+        Line::raw(""),
+        Line::from(Span::styled("Possible fixes:", Style::default().fg(CYAN))),
+        Line::from(Span::styled(
+            "- Make sure the BlackArch repository exists",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "- Run pacman -Syy after enabling the repo",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "- Press s to retry startup loading",
+            Style::default().fg(MUTED),
+        )),
+        Line::from(Span::styled(
+            "- Press q to quit",
+            Style::default().fg(MUTED),
+        )),
+    ];
+
+    let paragraph = Paragraph::new(lines)
+        .alignment(Alignment::Center)
+        .wrap(Wrap { trim: true })
+        .style(Style::default().bg(BG))
+        .block(titled_block_owned(" Backend Error ".to_string()));
+
+    frame.render_widget(paragraph, popup);
+}
+
 fn render_header(frame: &mut Frame, area: Rect, app: &App) {
     let chunks = Layout::default()
         .direction(Direction::Horizontal)
@@ -62,7 +250,7 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         Line::from(vec![
             Span::styled("󰣇 ", Style::default().fg(MAUVE)),
             Span::styled(
-                "BlackArch Hypr TUI",
+                "BlackArch TUI",
                 Style::default().fg(WHITE).add_modifier(Modifier::BOLD),
             ),
         ]),
@@ -82,12 +270,17 @@ fn render_header(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled("synced", Style::default().fg(GREEN))
     };
 
+    let terminal_name = if app.terminal_name.is_empty() {
+        "unknown".to_string()
+    } else {
+        app.terminal_name.clone()
+    };
     let status = Paragraph::new(Line::from(vec![
         Span::styled("Repo: ", Style::default().fg(MUTED)),
         repo_status,
         Span::raw("  "),
         Span::styled("Terminal: ", Style::default().fg(MUTED)),
-        Span::styled("Kitty", Style::default().fg(CYAN)),
+        Span::styled(terminal_name, Style::default().fg(CYAN)),
         Span::raw("  "),
         Span::styled("Mode: ", Style::default().fg(MUTED)),
         Span::styled("Hyprland", Style::default().fg(MAUVE)),
@@ -287,7 +480,7 @@ fn render_details(frame: &mut Frame, area: Rect, app: &App) {
 fn details_lines(tool: &BlackArchTool, detail_loading: bool) -> Vec<Line<'static>> {
     let executable = tool.executable.as_deref().unwrap_or("-");
     let version = tool.version.as_deref().unwrap_or("-");
-    let description = tool.description.as_deref().unwrap_or_else(|| {
+    let description = tool.description.as_deref().unwrap_or({
         if detail_loading {
             "Loading package details..."
         } else {
@@ -566,24 +759,15 @@ fn render_confirmation_modal(frame: &mut Frame, area: Rect, app: &App) {
         Span::styled(command.to_string(), Style::default().fg(CYAN)),
     ]));
 
-    if let Some(status) = &app.privilege_status {
-        if !status.pkexec_found {
-            lines.push(Line::raw(""));
-            lines.push(Line::from(Span::styled(
-                "pkexec not found. Install polkit first.",
-                Style::default().fg(AMBER),
-            )));
-        } else if !status.polkit_agent_detected {
-            lines.push(Line::raw(""));
-            lines.push(Line::from(Span::styled(
-                "Warning: No polkit authentication agent detected.",
-                Style::default().fg(AMBER),
-            )));
-            lines.push(Line::from(Span::styled(
-                "Hint: add `exec-once = hyprpolkitagent` to hyprland.conf",
-                Style::default().fg(MUTED),
-            )));
-        }
+    if matches!(
+        modal.action.as_ref(),
+        Some(ConfirmAction::InstallPackages { .. } | ConfirmAction::RemovePackage { .. })
+    ) {
+        lines.push(Line::raw(""));
+        lines.push(Line::from(Span::styled(
+            "Password and pacman confirmation will appear in a separate terminal.",
+            Style::default().fg(AMBER),
+        )));
     }
 
     lines.push(Line::raw(""));
@@ -717,6 +901,32 @@ fn centered_rect(percent_x: u16, percent_y: u16, area: Rect) -> Rect {
             Constraint::Percentage((100 - percent_x) / 2),
         ])
         .split(vertical[1])[1]
+}
+
+fn centered_rect_exact(width: u16, height: u16, area: Rect) -> Rect {
+    let width = width.min(area.width);
+    let height = height.min(area.height);
+    Rect {
+        x: area.x + area.width.saturating_sub(width) / 2,
+        y: area.y + area.height.saturating_sub(height) / 2,
+        width,
+        height,
+    }
+}
+
+fn spinner_frame(index: usize) -> &'static str {
+    const FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    FRAMES[index % FRAMES.len()]
+}
+
+fn progress_bar(progress: u16, width: usize) -> String {
+    let progress = progress.min(100) as usize;
+    let filled = width.saturating_mul(progress) / 100;
+    format!(
+        "[{}{}]",
+        "█".repeat(filled),
+        "░".repeat(width.saturating_sub(filled))
+    )
 }
 
 fn status_label(status: &ToolStatus) -> &'static str {

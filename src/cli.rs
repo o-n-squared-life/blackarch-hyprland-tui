@@ -1,12 +1,14 @@
 use clap::{Parser, Subcommand};
+use std::process::{Command, Stdio};
 
 use crate::{
-    actions::{privilege, terminal_runner},
+    actions::terminal_runner,
     cache, config,
     error::{AppError, Result},
     models::{BlackArchTool, ToolStatus},
     pacman::{command, query},
     services::tool_service,
+    splash::{image_logo, logo},
     user_state::store as user_store,
 };
 
@@ -46,6 +48,7 @@ pub enum Commands {
         package: String,
     },
     SyncCache,
+    LogoCheck,
 }
 
 pub fn run(cli: Cli) -> Result<()> {
@@ -61,29 +64,28 @@ pub fn run(cli: Cli) -> Result<()> {
         Some(Commands::Favorite { package }) => favorite(&package),
         Some(Commands::Unfavorite { package }) => unfavorite(&package),
         Some(Commands::SyncCache) => sync_cache(),
+        Some(Commands::LogoCheck) => logo_check(),
         None => Ok(()),
     }
 }
 
 fn doctor() -> Result<()> {
+    let config = config::settings::load_config()?;
+
     print_check("pacman", command::pacman_exists());
-    let privilege_status = privilege::check_privilege_status();
+    print_check(
+        &format!("terminal ({})", config.terminal.program),
+        terminal_runner::terminal_exists(&config.terminal.program),
+    );
+    print_check("sudo", sudo_exists());
 
-    println!("Privilege:");
-    if privilege_status.pkexec_found {
-        println!("[ok] pkexec found");
+    println!("Package writes:");
+    println!("[ok] Pacman write actions use an interactive terminal.");
+    println!("[info] sudo password may be required during install/remove terminal.");
+    if sudo_credentials_cached() {
+        println!("[ok] sudo credentials currently cached");
     } else {
-        println!("[warn] pkexec not found");
-    }
-
-    if let Some(agent) = &privilege_status.detected_agent {
-        println!("[ok] polkit agent detected: {agent}");
-    } else {
-        println!("[warn] no polkit authentication agent detected");
-    }
-
-    for warning in &privilege_status.warnings {
-        println!("[warn] {warning}");
+        println!("[info] sudo credentials are not cached; terminal may ask for a password");
     }
 
     match query::list_blackarch_categories() {
@@ -112,9 +114,26 @@ fn doctor() -> Result<()> {
         Err(error) => println!("[warn] config directory: {error}"),
     }
 
-    let config = config::settings::load_config()?;
     println!("[ok] config loaded: theme={}", config.ui.theme);
     Ok(())
+}
+
+fn sudo_exists() -> bool {
+    Command::new("sudo")
+        .arg("-V")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .is_ok()
+}
+
+fn sudo_credentials_cached() -> bool {
+    Command::new("sudo")
+        .args(["-n", "true"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
 }
 
 fn categories() -> Result<()> {
@@ -221,6 +240,44 @@ fn sync_cache() -> Result<()> {
         categories.len(),
         tools.len()
     );
+    Ok(())
+}
+
+fn logo_check() -> Result<()> {
+    let config = config::settings::load_config()?;
+    let state = logo::load_splash_logo_state(&config);
+
+    println!("enabled: {}", state.enabled);
+    println!("mode: {:?}", state.mode);
+    println!(
+        "configured_image_path: {}",
+        state
+            .configured_image_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "none".to_string())
+    );
+    println!(
+        "effective_image_path: {}",
+        state
+            .image_path
+            .as_ref()
+            .map(|path| path.display().to_string())
+            .unwrap_or_else(|| "none".to_string())
+    );
+    println!("file_exists: {}", state.image_available);
+    println!("terminal_capability: {:?}", state.capability);
+    println!(
+        "image_logo_feature_enabled: {}",
+        image_logo::image_logo_feature_enabled()
+    );
+    println!("use_image: {}", logo::should_use_image_logo(&state));
+    println!("use_ascii: {}", logo::should_use_ascii_logo(&state));
+    println!("fallback_used: {}", state.fallback_used);
+    if let Some(error) = state.image_error {
+        println!("fallback_reason: {error}");
+    }
+
     Ok(())
 }
 
