@@ -1,0 +1,25 @@
+[2m2026-11-29T12:32:43.825012234+00:00[0m [33m WARN[0m [2mgit_iris::agents::status_messages[0m[2m:[0m Status agent prompt failed: CompletionError: HttpError: Invalid status code 404 Not Found with message: {
+  "error": {
+    "code": 404,
+    "message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.8-flash for the latest features and improvements. We recommend you to use the Interactions API (https://aistudio.google.com/docs/get-started).",
+    "status": "NOT_FOUND"
+  }
+}
+
+[2m2026-11-29T12:32:48.256370298+00:00[0m [33m WARN[0m [2mrig_core::agent::prompt_request[0m[2m:[0m Error while executing tool: Toolset error: ToolCallError: ToolCallError: failed to parse revision specifier - Invalid pattern ''; class=Invalid (3); code=InvalidSpec (-12)
+[2m2026-11-29T12:34:51.361384231+00:00[0m [33m WARN[0m [2mgit_iris::agents::status_messages[0m[2m:[0m Status agent prompt failed: CompletionError: HttpError: Invalid status code 404 Not Found with message: {
+  "error": {
+    "code": 404,
+    "message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.8-flash for the latest features and improvements. We recommend you to use the Interactions API (https://aistudio.google.com/docs/get-started).",
+    "status": "NOT_FOUND"
+  }
+}
+
+[2m2026-11-29T12:34:54.268578399+00:00[0m [33m WARN[0m [2mgit_iris::agents::status_messages[0m[2m:[0m Status agent prompt failed: CompletionError: HttpError: Invalid status code 404 Not Found with message: {
+  "error": {
+    "code": 404,
+    "message": "This model models/gemini-2.5-flash is no longer available to new users. Please update your code to use models/gemini-3.8-flash for the latest features and improvements. We recommend you to use the Interactions API (https://aistudio.google.com/docs/get-started).",
+    "status": "NOT_FOUND"
+  }
+}
+

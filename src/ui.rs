@@ -3,7 +3,10 @@ use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout, Rect},
     style::{Color, Modifier, Style},
     text::{Line, Span},
-    widgets::{Block, Borders, Cell, Clear, List, ListItem, Paragraph, Row, Table, Wrap},
+    widgets::{
+        Block, Borders, Cell, Clear, List, ListItem, ListState, Paragraph, Row, Table,
+        TableState, Wrap,
+    },
 };
 
 use crate::{
@@ -80,13 +83,7 @@ fn render_splash(frame: &mut Frame, app: &App) {
         return;
     }
 
-    let width = area.width.min(54);
-    let height = if app.splash.logo.enabled {
-        18.min(area.height.saturating_sub(2)).max(13)
-    } else {
-        15.min(area.height.saturating_sub(2)).max(11)
-    };
-    let panel = centered_rect_exact(width, height, area);
+    let width = area.width.min(84);
     let progress_line = match app.splash.progress {
         Some(progress) => {
             let progress = progress.min(100);
@@ -114,9 +111,14 @@ fn render_splash(frame: &mut Frame, app: &App) {
         Line::raw("")
     };
 
-    let mut content = vec![Line::raw("")];
-    content.extend(splash_logo_lines(panel, app));
-    content.extend([
+    let logo = splash_logo_lines(area, app);
+    let content_lines: Vec<Line<'static>> = vec![
+        Line::raw(""),
+    ]
+    .into_iter()
+    .chain(logo)
+    .chain([
+        Line::raw(""),
         Line::from(Span::styled(
             app.splash.title.clone(),
             Style::default().fg(MAUVE).add_modifier(Modifier::BOLD),
@@ -127,11 +129,29 @@ fn render_splash(frame: &mut Frame, app: &App) {
         )),
         Line::raw(""),
         status_line,
-        Line::raw(""),
         progress_line,
         Line::raw(""),
-        Line::from(Span::styled("Press q to quit", Style::default().fg(MUTED))),
-    ]);
+        Line::from(Span::styled(
+            "Press q to quit",
+            Style::default().fg(MUTED),
+        )),
+    ])
+    .collect();
+
+    let content_height = content_lines.len() as u16;
+    let panel_height = content_height
+        .saturating_add(4)
+        .min(area.height.saturating_sub(2))
+        .max(8);
+    let panel = centered_rect_exact(width, panel_height, area);
+
+    let vertical_padding = panel_height.saturating_sub(content_height).saturating_sub(2) / 2;
+    let mut content: Vec<Line<'static>> = vec![
+        Line::raw("");
+        vertical_padding as usize
+    ];
+    content.extend(content_lines);
+    content.extend(vec![Line::raw(""); (panel_height as usize).saturating_sub(content.len())]);
 
     let splash = Paragraph::new(content)
         .alignment(Alignment::Center)
@@ -141,6 +161,7 @@ fn render_splash(frame: &mut Frame, app: &App) {
     frame.render_widget(splash, panel);
 }
 
+const LOGO_HEIGHT_BUDGET: u16 = 8;
 fn splash_logo_lines(panel: Rect, app: &App) -> Vec<Line<'static>> {
     let state = &app.splash.logo;
     if !state.enabled {
@@ -163,8 +184,7 @@ fn splash_logo_lines(panel: Rect, app: &App) -> Vec<Line<'static>> {
         return Vec::new();
     }
 
-    let logo_height = panel.height.saturating_sub(10);
-    let mut lines = ascii_logo::select_ascii_logo(panel.width.saturating_sub(4), logo_height)
+    let mut lines = ascii_logo::select_ascii_logo(panel.width.saturating_sub(4), LOGO_HEIGHT_BUDGET)
         .into_iter()
         .map(|line| Line::from(Span::styled(line, Style::default().fg(CYAN))))
         .collect::<Vec<_>>();
@@ -346,7 +366,9 @@ fn render_categories(frame: &mut Frame, area: Rect, app: &App) {
         .style(Style::default().bg(BG))
         .block(titled_block(title));
 
-    frame.render_widget(list, area);
+    let mut list_state = ListState::default();
+    list_state.select(Some(app.selected_category_index));
+    frame.render_stateful_widget(list, area, &mut list_state);
 }
 
 fn render_tools(frame: &mut Frame, area: Rect, app: &App) {
@@ -416,7 +438,9 @@ fn render_tools(frame: &mut Frame, area: Rect, app: &App) {
     .block(base_block().borders(Borders::LEFT | Borders::RIGHT | Borders::BOTTOM));
 
     frame.render_widget(search, chunks[0]);
-    frame.render_widget(table, chunks[1]);
+    let mut table_state = TableState::default();
+    table_state.select(Some(app.selected_tool_index));
+    frame.render_stateful_widget(table, chunks[1], &mut table_state);
 }
 
 fn tool_row(tool: &BlackArchTool, selected: bool, queued: bool) -> Row<'static> {
@@ -973,4 +997,115 @@ fn base_block() -> Block<'static> {
         .borders(Borders::ALL)
         .border_style(Style::default().fg(OVERLAY))
         .style(Style::default().bg(BG))
+}
+
+#[cfg(test)]
+mod tests {
+    use ratatui::{backend::TestBackend, buffer::Buffer, Terminal};
+    use crate::ui::render;
+
+    use crate::app::App;
+    use crate::models::BlackArchTool;
+    use crate::worker::WorkerEvent;
+
+    fn tool(package_name: &str) -> BlackArchTool {
+        BlackArchTool {
+            name: package_name.to_string(),
+            package_name: package_name.to_string(),
+            category: Some("blackarch-webapp".to_string()),
+            categories: vec!["blackarch-webapp".to_string()],
+            version: None,
+            description: None,
+            executable: None,
+            executables: Vec::new(),
+            status: crate::models::ToolStatus::NotInstalled,
+            favorite: false,
+        }
+    }
+
+    fn render_with(app: &mut App) -> Buffer {
+        let backend = TestBackend::new(120, 40);
+        let mut terminal = Terminal::new(backend).unwrap();
+        terminal.draw(|frame| render(frame, app)).unwrap();
+        terminal.backend().buffer().clone()
+    }
+
+    #[test]
+    fn tools_table_scrolls_selected_row_into_view() {
+        let tools: Vec<BlackArchTool> = (0..50).map(|i| tool(&format!("tool{i:02}"))).collect();
+        let mut app = App::new();
+        app.screen = crate::app::AppScreen::Main;
+        app.handle_worker_event(WorkerEvent::InitialDataLoaded {
+            tools,
+            categories: vec!["blackarch-webapp".to_string()],
+        });
+        app.selected_tool_index = 49;
+
+        let buffer = render_with(&mut app);
+        let content = buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(content.contains("tool49"), "selected row not scrolled into view");
+    }
+
+    #[test]
+    fn categories_list_scrolls_selected_row_into_view() {
+        let tools: Vec<BlackArchTool> = (0..50).map(|i| tool(&format!("tool{i:02}"))).collect();
+        let mut app = App::new();
+        app.screen = crate::app::AppScreen::Main;
+        app.handle_worker_event(WorkerEvent::InitialDataLoaded {
+            tools,
+            categories: (0..40).map(|i| format!("cat{i:02}")).collect(),
+        });
+        app.selected_category_index = 39;
+
+        let buffer = render_with(&mut app);
+        let content = buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(
+            content.contains("Cat35"),
+            "selected category not scrolled into view"
+        );
+    }
+
+
+    #[test]
+    fn splash_renders_banner_title_and_progress() {
+        let mut app = App::new();
+        app.splash.status = "Loading...".to_string();
+        app.splash.progress = Some(60);
+        let buffer = render_with(&mut app);
+        let content = buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(content.contains("BlackArch TUI"));
+        assert!(content.contains("60%"));
+        assert!(content.contains("Press q to quit"));
+    }
+
+    #[test]
+    fn splash_progress_bar_reflects_percentage() {
+        let mut app = App::new();
+        app.splash.progress = Some(100);
+        let buffer = render_with(&mut app);
+        let content = buffer
+            .content
+            .iter()
+            .map(|cell| cell.symbol().to_string())
+            .collect::<Vec<_>>()
+            .join("");
+        assert!(content.contains("100%"));
+        let filled = content.matches('█').count();
+        assert!(filled >= 18, "progress bar should be full at 100%");
+    }
 }
