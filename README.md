@@ -1,140 +1,107 @@
+<p align="center">
+  <img src="assets/logo.png" alt="BlackArch Hyprland TUI" width="180">
+</p>
+
 # BlackArch Hyprland TUI
 
-A terminal user interface for browsing, searching, installing, removing, and launching BlackArch tools on Arch Linux and Hyprland-oriented desktop environments.
+A terminal UI for browsing and managing BlackArch tools on Arch Linux. Search the package set, read details, queue installs, and launch installed tools. Installs and removals open in a separate terminal so sudo prompts stay out of the TUI.
 
-The application uses `ratatui` and `crossterm` for the TUI, `pacman` for package discovery and package operations, and an interactive terminal with `sudo` for privileged install/remove actions.
+The interface uses [ratatui](https://ratatui.rs) and [crossterm](https://github.com/crossterm-rs/crossterm). Package data comes from `pacman`.
 
 ## Features
 
-- Browse BlackArch tool categories and packages.
-- Filter tools by category, installation status, favorites, and recent usage.
-- Search tools directly from the TUI.
-- View package details, versions, descriptions, categories, and available executables.
-- Install or update a selected package through `sudo pacman -S --needed` in a separate terminal.
-- Queue multiple packages and install them in one batch.
-- Remove installed packages through `sudo pacman -Rns` in a separate terminal.
-- Launch installed tools in a supported terminal emulator.
-- Store favorites and recent tools locally.
-- Cache package and category metadata for faster startup.
-- Provide CLI commands for scripting and diagnostics.
+- Browse all BlackArch tools or narrow the list to one category.
+- Switch to the Installed, Favorites, and Recent views.
+- Search by package name, tool name, category, or description.
+- Read version, description, category, and executable names for a package.
+- Queue several packages and install them with one `pacman` call.
+- Install and remove through `sudo pacman` in a dedicated terminal.
+- Launch installed tools in `kitty`, `foot`, `alacritty`, or `wezterm`.
+- Store favorites and recent tools locally, and cache package metadata for faster startup.
+- Script the same data through CLI subcommands.
 
 ## Requirements
 
 - Arch Linux or an Arch-based distribution.
-- Rust toolchain with Cargo.
-- `pacman` available in `PATH`.
-- BlackArch repository configured and synchronized.
-- `sudo` available in `PATH` for install and remove operations.
-- A supported terminal emulator for launching tools:
-  - `kitty`
-  - `foot`
-  - `alacritty`
-  - `wezterm`
+- A Rust toolchain with Cargo.
+- `pacman` in `PATH`.
+- The BlackArch repository configured and synchronized.
+- `sudo` in `PATH` for install and remove operations.
+- `kitty`, `foot`, `alacritty`, or `wezterm` for launching tools. The default is `kitty`.
 
-The default terminal is `kitty`.
-
-## Build
+## Build and run
 
 ```bash
 cargo build --release
-```
-
-The release binary will be available at:
-
-```text
-target/release/blackarch-hyprland-tui
-```
-
-## Run
-
-Start the TUI:
-
-```bash
-cargo run
-```
-
-Or run the compiled binary:
-
-```bash
 ./target/release/blackarch-hyprland-tui
 ```
 
-Run diagnostics before using package operations:
+Use `cargo run` during development. Before the first session, run the environment check:
 
 ```bash
 cargo run -- doctor
 ```
 
-## CLI Commands
+`doctor` reports whether `pacman`, `sudo`, and the configured terminal are available, whether BlackArch groups and packages are visible, and whether the cache and config directories are writable.
 
-```bash
-cargo run -- doctor
-cargo run -- categories
-cargo run -- tools
-cargo run -- tools --category blackarch-webapp
-cargo run -- search sqlmap
-cargo run -- info sqlmap
-cargo run -- executables sqlmap
-cargo run -- run sqlmap
-cargo run -- favorites
-cargo run -- favorite sqlmap
-cargo run -- unfavorite sqlmap
-cargo run -- sync-cache
-```
-
-Command overview:
+## CLI commands
 
 | Command | Description |
 | --- | --- |
-| `doctor` | Check pacman, sudo, terminal, BlackArch package data, cache, and config status. |
-| `categories` | Print available BlackArch groups/categories. |
+| `doctor` | Check pacman, sudo, terminal, BlackArch data, cache, and configuration. |
+| `categories` | Print BlackArch groups and categories. |
 | `tools` | Print all available BlackArch tools. |
-| `tools --category <name>` | Print tools from a specific category. |
-| `search <query>` | Search BlackArch packages and print JSON results. |
-| `info <package>` | Print detailed package metadata as JSON. |
+| `tools --category <name>` | Print tools from one category. |
+| `search <query>` | Search packages and print JSON results. |
+| `info <package>` | Print package metadata as JSON. |
 | `executables <package>` | Print executable names for an installed package. |
-| `run <package>` | Launch an installed package executable in the configured terminal. |
+| `run <package>` | Launch an installed package in the configured terminal. |
 | `favorites` | Print favorite package names. |
 | `favorite <package>` | Add a package to favorites. |
 | `unfavorite <package>` | Remove a package from favorites. |
-| `sync-cache` | Refresh category and tool caches. |
+| `sync-cache` | Refresh the category and tool caches. |
+| `logo-check` | Print the splash logo settings the app resolved. |
 
-## TUI Keybindings
+Prefix each command with `cargo run --` when running from the source tree:
+
+```bash
+cargo run -- search sqlmap
+cargo run -- info sqlmap
+cargo run -- tools --category blackarch-webapp
+```
+
+## TUI keys
 
 | Key | Action |
 | --- | --- |
-| `Up` / `Down` | Move through tools, categories, menu items, or queue items. |
-| `Tab` | Switch focus between panes or leave search mode. |
+| `Up` / `Down` | Move through tools, categories, menu items, or queued packages. |
+| `Tab` | Move focus between panes, or leave search mode. |
 | `/` | Enter search mode. |
-| `Enter` | Open the action menu or confirm the selected modal action. |
+| `Enter` | Open the action menu, or confirm the current modal. |
 | `a` | Add or remove the selected package from the install queue. |
-| `I` | Open the install queue modal. |
-| `s` | Sync cache. |
-| `d` | Refresh selected tool details. |
+| `I` | Open the install queue. |
+| `s` | Sync the cache and package status. |
+| `d` | Refresh the selected package details. |
 | `r` | Run the selected installed tool. |
-| `i` | Open install confirmation for the selected package. |
-| `x` | Open remove confirmation for the selected package. |
-| `f` | Toggle favorite status for the selected package. |
+| `i` | Open the install confirmation for the selected package. |
+| `x` | Open the remove confirmation for the selected package. |
+| `f` | Toggle favorite status. |
 | `c` | Copy the selected command. |
-| `?` | Show a short help message in the status bar. |
-| `Esc` | Clear errors, close modals, or leave search mode. |
-| `q` | Quit the TUI or close active menus/modals. |
+| `?` | Show a short help line. |
+| `Esc` | Clear an error, close a modal, or leave search mode. |
+| `q` | Quit, or close the active menu or modal. |
+
+Inside the install queue, `a` or `Delete` removes the highlighted package, and `Enter` opens the install confirmation. In search mode, `F5` syncs the cache.
 
 ## Configuration
 
-On first run, the application creates a default configuration file:
+The first run writes a default config file to:
 
 ```text
 $XDG_CONFIG_HOME/blackarch-hypr-tui/config.toml
 ```
 
-If `XDG_CONFIG_HOME` is not set, this usually resolves to:
-
-```text
-~/.config/blackarch-hypr-tui/config.toml
-```
-
-Default configuration:
+When `XDG_CONFIG_HOME` is unset, this is usually `~/.config/blackarch-hypr-tui/config.toml`.
 
 ```toml
 [ui]
@@ -153,101 +120,66 @@ program = "kitty"
 runner_class = "blackarch-tool-runner"
 pacman_runner_class = "blackarch-pacman-runner"
 hold_after_run = false
+
+[splash]
+enabled = true
+logo_mode = "auto"
+logo_path = "~/.config/blackarch-hypr-tui/logo.png"
+ascii_logo = "default"
+minimum_duration_ms = 2000
 ```
 
-Supported `terminal.program` values are `kitty`, `foot`, `alacritty`, and `wezterm`.
+`terminal.program` accepts `kitty`, `foot`, `alacritty`, or `wezterm`. The runner class names become the terminal window class or app ID, which the Hyprland rules below use.
 
-`terminal.hold_after_run` is currently not supported by the CLI run command without shell wrapping and should remain `false`.
+`splash.enabled` turns the startup screen on or off, `splash.logo_mode` selects the logo style, and `splash.minimum_duration_ms` sets the minimum time it stays visible.
 
-## Data Locations
+Leave `pacman.write_method` at `terminal_sudo`. The `pkexec` option is accepted, but interactive install and remove operations fail with a message that the mode is not implemented.
 
-Cache files are stored under:
+`hold_after_run` is read by the TUI. The CLI `run` command returns an error when the setting is enabled.
 
-```text
-$XDG_CACHE_HOME/blackarch-hypr-tui
-```
+Some keys are parsed but not wired into the interface yet: `ui.theme`, `ui.show_icons`, `pacman.sync_on_start`, `pacman.max_package_info_jobs`, `pacman.auto_refresh_after_write`, `splash.logo_path`, and `splash.ascii_logo`.
 
-This usually resolves to:
+## Data locations
 
-```text
-~/.cache/blackarch-hypr-tui
-```
+| Data | Location |
+| --- | --- |
+| Cache | `$XDG_CACHE_HOME/blackarch-hypr-tui`, usually `~/.cache/blackarch-hypr-tui` |
+| Favorites and recent tools | `$XDG_DATA_HOME/blackarch-hypr-tui`, usually `~/.local/share/blackarch-hypr-tui` |
+| Config | `$XDG_CONFIG_HOME/blackarch-hypr-tui` |
 
-User state is stored under:
+The cache holds `tools.json`, `categories.json`, and one detail file per package under `packages/`. User state holds `favorites.json` and `recent.json`.
 
-```text
-$XDG_DATA_HOME/blackarch-hypr-tui
-```
+## Package operations
 
-This usually resolves to:
+Install uses `sudo pacman -S --needed <packages>`. Remove uses `sudo pacman -Rns <package>`. Both commands run in the configured terminal, so the sudo prompt and pacman confirmation happen outside the TUI. The app does not pass `--noconfirm` for these operations.
 
-```text
-~/.local/share/blackarch-hypr-tui
-```
+After the terminal command finishes, press `s` in the TUI to refresh the cache and package status.
 
-User state includes:
+> [!TIP]
+> On Hyprland, float and center the package operation terminal with rules like these:
+>
+> ```ini
+> windowrulev2 = float, class:^(blackarch-pacman-runner)$
+> windowrulev2 = center, class:^(blackarch-pacman-runner)$
+> windowrulev2 = size 1200 750, class:^(blackarch-pacman-runner)$
+> ```
 
-- `favorites.json`
-- `recent.json`
-
-## Package Operations
-
-Install operations use:
-
-```text
-sudo pacman -S --needed <packages>
-```
-
-Remove operations use:
-
-```text
-sudo pacman -Rns <package>
-```
-
-The application opens these commands in the configured terminal so sudo password entry and pacman `[Y/n]` confirmation happen outside the TUI. Package writes do not pass `--noconfirm` by default. After the terminal command finishes, press `s` in the TUI to sync package status.
-
-For Hyprland, you can float and center the package operation terminal with rules like:
-
-```ini
-windowrulev2 = float, class:^(blackarch-pacman-runner)$
-windowrulev2 = center, class:^(blackarch-pacman-runner)$
-windowrulev2 = size 1200 750, class:^(blackarch-pacman-runner)$
-```
-
-The application validates package, executable, terminal, and terminal class names before building commands.
+The app validates package names, executable names, terminal programs, and terminal class names before it builds a command.
 
 ## Development
 
-Run tests:
-
 ```bash
 cargo test
-```
-
-Check formatting:
-
-```bash
 cargo fmt --check
-```
-
-Run Clippy:
-
-```bash
 cargo clippy --all-targets --all-features
 ```
 
 ## Troubleshooting
 
-Run:
+Start with `cargo run -- doctor`, then check these cases:
 
-```bash
-cargo run -- doctor
-```
-
-Common issues:
-
-- `sudo not found`: install sudo and ensure it is available in `PATH`.
-- Package terminal does not open: set `[terminal].program` to one of the supported terminal emulators installed on your system.
-- sudo password prompt appears: enter the password in the separate package operation terminal.
-- No BlackArch groups or packages found: verify that the BlackArch repository is configured and run `sudo pacman -Sy`.
-- Terminal launch fails: set `[terminal].program` to one of the supported terminal emulators installed on your system.
+- `sudo not found`: install sudo and make sure it is in `PATH`.
+- The package terminal does not open: set `terminal.program` to an emulator that is installed.
+- A sudo password prompt appears: enter it in the separate package terminal.
+- No BlackArch groups or packages are found: check that the BlackArch repository is configured, then run `sudo pacman -Sy`.
+- A tool does not launch: check that the package is installed and that `terminal.program` is available.

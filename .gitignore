@@ -1,3 +1,5 @@
 /target
 .idea
 .kilo
+logs/
+.planning/debug/resolved/

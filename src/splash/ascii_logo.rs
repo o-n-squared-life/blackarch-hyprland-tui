@@ -1,13 +1,14 @@
+/// Large banner logo rendered during the splash screen.
+///
+/// Width budget: 82 columns (panel adapts up to 84 wide).
 pub fn large_ascii_logo() -> Vec<&'static str> {
     vec![
-        "      _______",
-        " /\\ o o o\\",
-        "/o \\ o o o\\_______",
-        "<    >------>   o /|",
-        " \\ o/  o   /_____/o|",
-        "  \\/______/     |oo|",
-        "       |   o   |o/",
-        "       |_______|/",
+        "██████╗  ██╗       ██████╗   ██████╗ ██╗  ██╗  ██████╗  ██████╗   ██████╗ ██╗  ██╗",
+        "██╔══██╗ ██║      ██╔═══██╗ ██╔════╝ ██║ ██╔╝ ██╔═══██╗ ██╔══██╗ ██╔════╝ ██║  ██║",
+        "██████╔╝ ██║      ██║   ██║ ██║      █████╔╝  ██║   ██║ ██████╔╝ ██║      ██████╔╝",
+        "██╔══██╗ ██║      ██║   ██║ ██║      ██╔██╗   ██║   ██║ ██╔██╗   ██║      ██╔══██╗",
+        "██████╔╝ ███████╗ ██████╔╝  ██████╗ ██║  ██╗ ██████╔╝ ██║  ██╗  ██████╗ ██║  ██╗  ",
+        "╚═════╝  ╚══════╝ ╚═════╝  ╚═════╝  ╚═╝  ╚═╝ ╚═════╝  ╚═╝  ╚═╝ ╚═════╝  ╚═╝  ╚═╝  ",
     ]
 }
 
@@ -20,7 +21,7 @@ pub fn text_logo() -> Vec<&'static str> {
 }
 
 pub fn select_ascii_logo(width: u16, height: u16) -> Vec<&'static str> {
-    if width >= 28 && height >= 5 {
+    if width >= 80 && height >= 5 {
         large_ascii_logo()
     } else if width >= 22 && height >= 1 {
         small_ascii_logo()
@@ -35,7 +36,7 @@ mod tests {
 
     #[test]
     fn large_dimensions_return_large_logo() {
-        assert_eq!(select_ascii_logo(40, 8), large_ascii_logo());
+        assert_eq!(select_ascii_logo(80, 8), large_ascii_logo());
     }
 
     #[test]
@@ -46,5 +47,18 @@ mod tests {
     #[test]
     fn very_small_dimensions_return_text_logo() {
         assert_eq!(select_ascii_logo(12, 1), text_logo());
+    }
+
+    #[test]
+    fn large_logo_lines_have_consistent_width() {
+        let logo = large_ascii_logo();
+        assert!(logo.len() >= 5);
+        for line in &logo[..logo.len() - 1] {
+            assert_eq!(
+                line.chars().count(),
+                logo[0].chars().count(),
+                "banner line width mismatch: {line}"
+            );
+        }
     }
 }
